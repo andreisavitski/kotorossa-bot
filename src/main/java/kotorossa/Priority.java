@@ -1,15 +1,11 @@
 package kotorossa;
 
 public enum Priority {
-
     HIGH(1, "🔴"),
-
     NORMAL(2, "🟡"),
-
     LOW(3, "🟢");
 
     private final int code;
-
     private final String mark;
 
     Priority(int code, String mark) {
@@ -26,28 +22,17 @@ public enum Priority {
     }
 
     public static Priority fromCode(int code) {
-        for (Priority priority : values()) {
-            if (priority.code == code) {
-                return priority;
-            }
-        }
+        for (Priority value : values()) if (value.code == code) return value;
         throw new IllegalArgumentException("Неизвестный приоритет: " + code);
     }
 
     public static Priority fromText(String text) {
-        if (text == null) {
-            return null;
-        }
-        String value = text.trim().toLowerCase();
-        if (value.equals(Phrases.HIGH.toLowerCase()) || value.equals("высокий")) {
-            return HIGH;
-        }
-        if (value.equals(Phrases.NORMAL.toLowerCase()) || value.equals("обычный")) {
-            return NORMAL;
-        }
-        if (value.equals(Phrases.LOW.toLowerCase()) || value.equals("низкий")) {
-            return LOW;
-        }
-        return null;
+        if (text == null) return null;
+        return switch (text.trim().toLowerCase()) {
+            case "высокий", "🔴 высокий" -> HIGH;
+            case "обычный", "🟡 обычный" -> NORMAL;
+            case "низкий", "🟢 низкий" -> LOW;
+            default -> null;
+        };
     }
 }

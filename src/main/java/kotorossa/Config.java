@@ -6,32 +6,49 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-public record Config(String token, Set<Long> allowedUserIds, DbTarget database) {
+public record Config(String token, Set<Long> allowedUserIds, String jdbcUrl,
+                     String databaseUser, String databasePassword) {
 
     public static Config load() throws IOException {
-        Map<String, String> file = Map.of();
-        Path envFile = Path.of(".env");
-        if (Files.exists(envFile)) {
-            file = parseEnv(Files.readString(envFile));
-        }
+        Map<String, String> file = Files.exists(Path.of(".env"))
+                ? parseEnv(Files.readString(Path.of(".env"))) : Map.of();
+
         String token = value("BOT_TOKEN", file);
         String ids = value("ALLOWED_USER_IDS", file);
-        String databaseUrl = value("DATABASE_URL", file);
+        String jdbcUrl = value("JDBC_URL", file);
+        String user = value("DB_USERNAME", file);
+        String password = value("DB_PASSWORD", file);
+
+        if (jdbcUrl == null || jdbcUrl.isBlank()) {
+            String databaseUrl = value("DATABASE_URL", file);
+            if (databaseUrl != null && !databaseUrl.isBlank()) {
+                DbCredentials credentials = parseDatabaseUrl(databaseUrl.trim());
+                jdbcUrl = credentials.jdbcUrl();
+                user = credentials.user();
+                password = credentials.password();
+            }
+        }
+
         if (token == null || token.isBlank()) {
-            throw new IllegalStateException("Нет BOT_TOKEN. Скопируйте .env.example в .env и заполните его.");
+            throw new IllegalStateException("Не задан BOT_TOKEN.");
         }
         if (ids == null || ids.isBlank()) {
-            throw new IllegalStateException("Нет ALLOWED_USER_IDS. Укажите telegram id через запятую.");
+            throw new IllegalStateException("Не задан ALLOWED_USER_IDS.");
         }
-        if (databaseUrl == null || databaseUrl.isBlank()) {
-            throw new IllegalStateException("Нет DATABASE_URL. Нужен адрес Postgres, локальный или Neon.");
+        if (jdbcUrl == null || !jdbcUrl.startsWith("jdbc:postgresql:")) {
+            throw new IllegalStateException("Задайте JDBC_URL или DATABASE_URL для PostgreSQL.");
         }
-        Set<Long> allowed = java.util.Arrays.stream(ids.split(","))
+        if (user == null || user.isBlank() || password == null) {
+            throw new IllegalStateException("Задайте DB_USERNAME и DB_PASSWORD.");
+        }
+
+        Set<Long> allowed = Arrays.stream(ids.split(","))
                 .map(String::trim)
                 .filter(part -> !part.isEmpty())
                 .map(Long::valueOf)
@@ -39,108 +56,55 @@ public record Config(String token, Set<Long> allowedUserIds, DbTarget database) 
         if (allowed.isEmpty()) {
             throw new IllegalStateException("ALLOWED_USER_IDS пуст.");
         }
-        return new Config(token.trim(), allowed, parseDatabaseUrl(databaseUrl.trim()));
+        return new Config(token.trim(), allowed, jdbcUrl.trim(), user.trim(), password);
     }
 
-    static String value(String key, Map<String, String> file) {
-        String fromEnv = System.getenv(key);
-        if (fromEnv != null && !fromEnv.isBlank()) {
-            return fromEnv;
-        }
-        return file.get(key);
+    private static String value(String key, Map<String, String> file) {
+        String env = System.getenv(key);
+        return env != null && !env.isBlank() ? env : file.get(key);
     }
 
-    static Map<String, String> parseEnv(String text) {
-        Map<String, String> map = new LinkedHashMap<>();
+    private static Map<String, String> parseEnv(String text) {
+        Map<String, String> values = new LinkedHashMap<>();
         for (String line : text.split("\\R")) {
-            String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-                continue;
+            String value = line.trim();
+            if (value.isEmpty() || value.startsWith("#")) continue;
+            if (value.startsWith("export ")) value = value.substring(7).trim();
+            int separator = value.indexOf('=');
+            if (separator < 1) continue;
+            String key = value.substring(0, separator).trim();
+            String content = value.substring(separator + 1).trim();
+            if (content.length() >= 2 &&
+                    ((content.startsWith("\"") && content.endsWith("\""))
+                    || (content.startsWith("'") && content.endsWith("'")))) {
+                content = content.substring(1, content.length() - 1);
             }
-            if (trimmed.startsWith("export ")) {
-                trimmed = trimmed.substring("export ".length()).trim();
-            }
-            int eq = trimmed.indexOf('=');
-            if (eq < 1) {
-                continue;
-            }
-            String key = trimmed.substring(0, eq).trim();
-            String value = trimmed.substring(eq + 1).trim();
-            if (value.length() >= 2 && ((value.startsWith("\"") && value.endsWith("\""))
-                    || (value.startsWith("'") && value.endsWith("'")))) {
-                value = value.substring(1, value.length() - 1);
-            }
-            map.put(key, value);
+            values.put(key, content);
         }
-        return map;
+        return values;
     }
 
-    static DbTarget parseDatabaseUrl(String url) {
-        if (url.startsWith("jdbc:postgresql:")) {
-            return parseJdbc(url);
-        }
-        String normalized = url;
-        if (normalized.startsWith("postgres://")) {
-            normalized = "postgresql://" + normalized.substring("postgres://".length());
-        }
-        if (!normalized.startsWith("postgresql://")) {
-            throw new IllegalArgumentException("DATABASE_URL должен начинаться с postgresql:// или jdbc:postgresql:");
-        }
+    private static DbCredentials parseDatabaseUrl(String value) {
+        String normalized = value.startsWith("postgres://")
+                ? "postgresql://" + value.substring("postgres://".length()) : value;
         URI uri = URI.create(normalized);
         String userInfo = uri.getRawUserInfo();
-        if (userInfo == null || !userInfo.contains(":")) {
-            throw new IllegalArgumentException("В DATABASE_URL нужны пользователь и пароль: postgresql://user:password@host/db");
+        if (!normalized.startsWith("postgresql://") || userInfo == null || !userInfo.contains(":")) {
+            throw new IllegalArgumentException("DATABASE_URL должен содержать postgresql://user:password@host/database");
         }
-        int colon = userInfo.indexOf(':');
-        String user = decode(userInfo.substring(0, colon));
-        String password = decode(userInfo.substring(colon + 1));
-        String path = uri.getPath();
-        if (path == null || path.length() < 2) {
-            throw new IllegalArgumentException("В DATABASE_URL нет имени базы.");
-        }
-        StringBuilder jdbc = new StringBuilder("jdbc:postgresql://").append(uri.getHost());
-        if (uri.getPort() > 0) {
-            jdbc.append(':').append(uri.getPort());
-        }
-        jdbc.append(path);
-        if (uri.getRawQuery() != null && !uri.getRawQuery().isEmpty()) {
-            jdbc.append('?').append(uri.getRawQuery());
-        }
-        return new DbTarget(jdbc.toString(), user, password);
-    }
-
-    private static DbTarget parseJdbc(String url) {
-        int queryStart = url.indexOf('?');
-        String base = queryStart < 0 ? url : url.substring(0, queryStart);
-        String query = queryStart < 0 ? "" : url.substring(queryStart + 1);
-        String user = null;
-        String password = null;
-        StringBuilder kept = new StringBuilder();
-        if (!query.isEmpty()) {
-            for (String part : query.split("&")) {
-                int eq = part.indexOf('=');
-                String key = eq < 0 ? part : part.substring(0, eq);
-                String value = eq < 0 ? "" : decode(part.substring(eq + 1));
-                if (key.equals("user")) {
-                    user = value;
-                } else if (key.equals("password")) {
-                    password = value;
-                } else {
-                    if (!kept.isEmpty()) {
-                        kept.append('&');
-                    }
-                    kept.append(part);
-                }
-            }
-        }
-        if (user == null || password == null) {
-            throw new IllegalArgumentException("В JDBC-адресе нужны user и password, либо используйте postgresql://user:password@host/db");
-        }
-        String jdbc = kept.isEmpty() ? base : base + "?" + kept;
-        return new DbTarget(jdbc, user, password);
+        int separator = userInfo.indexOf(':');
+        String username = decode(userInfo.substring(0, separator));
+        String password = decode(userInfo.substring(separator + 1));
+        StringBuilder jdbc = new StringBuilder("jdbc:postgresql://").append(uri.getRawAuthority()
+                .substring(userInfo.length() + 1)).append(uri.getRawPath());
+        if (uri.getRawQuery() != null) jdbc.append('?').append(uri.getRawQuery());
+        return new DbCredentials(jdbc.toString(), username, password);
     }
 
     private static String decode(String value) {
-        return URLDecoder.decode(value, StandardCharsets.UTF_8);
+        return URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8);
+    }
+
+    private record DbCredentials(String jdbcUrl, String user, String password) {
     }
 }

@@ -1,9 +1,9 @@
 .gradle/
 build/
-.env*
+.env
+.env.*
+!.env.example
 .idea/
 *.iml
 out/
 *.log
-.gitignore
-.dockerignore
