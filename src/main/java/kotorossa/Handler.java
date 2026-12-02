@@ -110,7 +110,7 @@ public final class Handler {
             rows.add(List.of(new TelegramApi.Button("✓ Куплено/сделано", "x:" + entry.id()), new TelegramApi.Button("✏️", "e:" + entry.id()), new TelegramApi.Button("🗑", "d:" + entry.id())));
             rows.add(List.of(new TelegramApi.Button("🔴", "p:" + entry.id() + ":1"), new TelegramApi.Button("🟡", "p:" + entry.id() + ":2"), new TelegramApi.Button("🟢", "p:" + entry.id() + ":3")));
         }
-        rows.add(List.of(new TelegramApi.Button("➕ Добавить", "a:" + kind.db()), new TelegramApi.Button("↻ Обновить", "r:")));
+        rows.add(List.of(new TelegramApi.Button("➕ Добавить", "a:" + kind.db()), new TelegramApi.Button("↻ Обновить", "r:all")));
         return rows;
     }
     private record Pending(Kind kind, Long entryId) {}
