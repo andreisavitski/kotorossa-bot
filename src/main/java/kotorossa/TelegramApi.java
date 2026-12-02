@@ -37,7 +37,8 @@ public final class TelegramApi {
         return updates;
     }
     public int sendMessage(long chatId, String text, List<List<Button>> keyboard) throws IOException, InterruptedException {
-        ObjectNode body = json.createObjectNode(); body.put("chat_id", chatId); body.put("text", text); body.set("reply_markup", markup(keyboard));
+        ObjectNode body = json.createObjectNode(); body.put("chat_id", chatId); body.put("text", text);
+        if (keyboard != null && !keyboard.isEmpty()) body.set("reply_markup", markup(keyboard));
         return post("sendMessage", body, Duration.ofSeconds(20)).path("result").path("message_id").asInt();
     }
     public void editMessage(long chatId, int messageId, String text, List<List<Button>> keyboard) throws IOException, InterruptedException {
