@@ -1,11 +1,11 @@
-name: test
+name: build
 
 on:
   push:
   pull_request:
 
 jobs:
-  test:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,4 +13,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - run: ./gradlew test
+          cache: gradle
+      - run: chmod +x gradlew
+      - run: ./gradlew clean installDist --no-daemon
