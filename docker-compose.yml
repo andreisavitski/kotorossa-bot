@@ -1,0 +1,10 @@
+# Только локальная база, чтобы попробовать бота до Neon.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: kotorossa
+      POSTGRES_PASSWORD: kotorossa
+      POSTGRES_DB: kotorossa
+    ports:
+      - "5432:5432"
