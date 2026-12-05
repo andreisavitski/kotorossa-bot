@@ -1,5 +1,7 @@
 package kotorossa;
+
 import lombok.extern.slf4j.Slf4j;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,108 +12,242 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 public final class Handler {
     private static final int MAX_TITLE = 500;
+
     private final Store store;
     private final TelegramApi api;
     private final Set<Long> allowed;
     private final Map<Long, Pending> pending = new ConcurrentHashMap<>();
     private final Map<Long, Long> deleting = new ConcurrentHashMap<>();
+
     public Handler(Store store, TelegramApi api, Set<Long> allowed) {
-        this.store = store; this.api = api; this.allowed = Set.copyOf(allowed);
+        this.store = store;
+        this.api = api;
+        this.allowed = Set.copyOf(allowed);
     }
+
     public void handle(TelegramApi.Incoming update) throws IOException, InterruptedException {
-        if (!allowed.contains(update.userId())) return;
-        if (update.callbackId() != null) handleCallback(update);
-        else if (update.text() != null) handleText(update.chatId(), update.userId(), update.text());
+        if (!allowed.contains(update.userId())) {
+            return;
+        }
+
+        if (update.callbackId() != null) {
+            handleCallback(update);
+        } else if (update.text() != null) {
+            handleText(update.chatId(), update.userId(), update.text());
+        }
     }
+
     private void handleText(long chatId, long userId, String raw) throws IOException, InterruptedException {
         String text = raw.trim();
+
         Pending action = pending.remove(userId);
         if (action != null) {
             if (text.isEmpty() || text.length() > MAX_TITLE) {
                 pending.put(userId, action);
-                api.sendMessage(chatId, text.isEmpty() ? "Название не должно быть пустым." : "Максимум 500 символов.", List.of());
+                api.sendMessage(chatId,
+                        text.isEmpty() ? "Название не должно быть пустым." : "Максимум 500 символов.",
+                        List.of());
                 return;
             }
+
             if (action.entryId() == null) {
                 store.add(action.kind(), text, Priority.NORMAL, userId);
                 api.sendMessage(chatId, "Добавлено: " + text, List.of());
             } else {
                 Entry old = store.find(action.entryId());
-                if (old != null) { store.update(old.id(), text, old.priority()); api.sendMessage(chatId, "Название изменено.", List.of()); }
+                if (old != null) {
+                    store.update(old.id(), text, old.priority());
+                    api.sendMessage(chatId, "Название изменено.", List.of());
+                }
             }
-            refreshAll(action.kind()); return;
+            refreshAll(action.kind());
+            return;
         }
+
         if (text.equals("/start") || text.equals("/help")) {
             registerChat(chatId);
-            api.sendMessage(chatId, "Это общие семейные списки. Изменения автоматически видны в обоих чатах.", List.of());
-            refreshAll(); return;
+            api.sendMessage(chatId,
+                    "Это общие семейные списки. Изменения автоматически видны в обоих чатах.\n\n"
+                            + "Команды:\n/buy — открыть покупки\n/plan — открыть дела",
+                    List.of());
+            refreshAll();
+            return;
         }
-        if (text.startsWith("/buy") || text.startsWith("/plan")) {
-            Kind kind = text.startsWith("/buy") ? Kind.BUY : Kind.PLAN;
-            String title = text.substring(kind == Kind.BUY ? 4 : 5).trim();
+
+        String command = firstWord(text);
+        if (isCommand(command, "/buy") || isCommand(command, "/plan")) {
+            Kind kind = isCommand(command, "/buy") ? Kind.BUY : Kind.PLAN;
+            String title = text.substring(command.length()).trim();
+
+            // A bare command opens only the requested list. A command with text adds an item.
+            if (title.isEmpty()) {
+                registerChat(chatId, kind);
+                refreshAll(kind);
+                return;
+            }
+
             Priority priority = Priority.NORMAL;
-            if (title.startsWith("!")) { priority = Priority.HIGH; title = title.substring(1).trim(); }
-            else if (title.startsWith("~")) { priority = Priority.LOW; title = title.substring(1).trim(); }
+            if (title.startsWith("!")) {
+                priority = Priority.HIGH;
+                title = title.substring(1).trim();
+            } else if (title.startsWith("~")) {
+                priority = Priority.LOW;
+                title = title.substring(1).trim();
+            }
+
             if (!title.isEmpty() && title.length() <= MAX_TITLE) {
-                store.add(kind, title, priority, userId); registerChat(chatId); refreshAll(kind);
-            } else api.sendMessage(chatId, "Использование: /buy молоко или /plan позвонить", List.of());
+                store.add(kind, title, priority, userId);
+                registerChat(chatId, kind);
+                refreshAll(kind);
+            } else {
+                api.sendMessage(chatId, "Использование: /buy молоко или /plan позвонить", List.of());
+            }
         }
     }
+
+    private String firstWord(String text) {
+        int separator = text.indexOf(' ');
+        return separator < 0 ? text : text.substring(0, separator);
+    }
+
+    private boolean isCommand(String value, String command) {
+        return value.equals(command) || value.startsWith(command + "@");
+    }
+
     private void handleCallback(TelegramApi.Incoming update) throws IOException, InterruptedException {
         api.answerCallback(update.callbackId());
         String[] parts = (update.callbackData() == null ? "" : update.callbackData()).split(":");
-        if (parts.length < 2) return;
+        if (parts.length < 2) {
+            return;
+        }
+
         switch (parts[0]) {
-            case "a" -> { Kind kind = Kind.fromDb(parts[1]); pending.put(update.userId(), new Pending(kind, null)); api.sendMessage(update.chatId(), "Напишите название новой записи (до 500 символов).", List.of()); }
-            case "x" -> { long id = Long.parseLong(parts[1]); Entry entry = store.find(id); if (entry != null) { store.delete(id); refreshAll(entry.kind()); } }
+            case "a" -> {
+                Kind kind = Kind.fromDb(parts[1]);
+                pending.put(update.userId(), new Pending(kind, null));
+                api.sendMessage(update.chatId(), "Напишите название новой записи (до 500 символов).", List.of());
+            }
+            case "x" -> {
+                long id = Long.parseLong(parts[1]);
+                Entry entry = store.find(id);
+                if (entry != null) {
+                    store.delete(id);
+                    refreshAll(entry.kind());
+                }
+            }
             case "d" -> {
-                long id = Long.parseLong(parts[1]); Entry entry = store.find(id);
+                long id = Long.parseLong(parts[1]);
+                Entry entry = store.find(id);
                 if (entry != null) {
                     deleting.put(update.userId(), id);
                     api.sendMessage(update.chatId(), "Удалить «" + entry.title() + "»?", List.of(List.of(
-                            new TelegramApi.Button("Да, удалить", "y:" + id), new TelegramApi.Button("Отмена", "n:" + id))));
+                            new TelegramApi.Button("Да, удалить", "y:" + id),
+                            new TelegramApi.Button("Отмена", "n:" + id))));
                 }
             }
-            case "y" -> { long id = Long.parseLong(parts[1]); if (deleting.remove(update.userId(), id)) { Entry entry = store.find(id); store.delete(id); if (entry != null) refreshAll(entry.kind()); } }
+            case "y" -> {
+                long id = Long.parseLong(parts[1]);
+                if (deleting.remove(update.userId(), id)) {
+                    Entry entry = store.find(id);
+                    store.delete(id);
+                    if (entry != null) {
+                        refreshAll(entry.kind());
+                    }
+                }
+            }
             case "n" -> deleting.remove(update.userId(), Long.parseLong(parts[1]));
-            case "e" -> { long id = Long.parseLong(parts[1]); Entry entry = store.find(id); if (entry != null) { pending.put(update.userId(), new Pending(entry.kind(), id)); api.sendMessage(update.chatId(), "Пришлите новое название для «" + entry.title() + "».", List.of()); } }
-            case "p" -> { long id = Long.parseLong(parts[1]); Entry entry = store.find(id); if (entry != null) { store.updatePriority(id, Priority.fromCode(Integer.parseInt(parts[2]))); refreshAll(entry.kind()); } }
+            case "e" -> {
+                long id = Long.parseLong(parts[1]);
+                Entry entry = store.find(id);
+                if (entry != null) {
+                    pending.put(update.userId(), new Pending(entry.kind(), id));
+                    api.sendMessage(update.chatId(), "Пришлите новое название для «" + entry.title() + "».", List.of());
+                }
+            }
+            case "p" -> {
+                long id = Long.parseLong(parts[1]);
+                Entry entry = store.find(id);
+                if (entry != null) {
+                    store.updatePriority(id, Priority.fromCode(Integer.parseInt(parts[2])));
+                    refreshAll(entry.kind());
+                }
+            }
             case "r" -> refreshAll();
             default -> log.debug("Неизвестное действие: {}", update.callbackData());
         }
     }
+
     private void registerChat(long chatId) throws IOException, InterruptedException {
         for (Kind kind : Kind.values()) {
-            boolean exists = store.listMessages(kind).stream().anyMatch(m -> m.chatId() == chatId);
-            if (!exists) store.saveListMessage(chatId, kind, api.sendMessage(chatId, render(kind), keyboard(kind)));
+            registerChat(chatId, kind);
         }
     }
-    private void refreshAll() throws IOException, InterruptedException { for (Kind kind : Kind.values()) refreshAll(kind); }
+
+    private void registerChat(long chatId, Kind kind) throws IOException, InterruptedException {
+        boolean exists = store.listMessages(kind).stream().anyMatch(message -> message.chatId() == chatId);
+        if (!exists) {
+            int messageId = api.sendMessage(chatId, render(kind), keyboard(kind));
+            store.saveListMessage(chatId, kind, messageId);
+        }
+    }
+
+    private void refreshAll() throws IOException, InterruptedException {
+        for (Kind kind : Kind.values()) {
+            refreshAll(kind);
+        }
+    }
+
     private void refreshAll(Kind kind) throws IOException, InterruptedException {
-        String text = render(kind); List<List<TelegramApi.Button>> buttons = keyboard(kind);
+        String text = render(kind);
+        List<List<TelegramApi.Button>> buttons = keyboard(kind);
+
         for (ListMessage message : store.listMessages(kind)) {
-            try { api.editMessage(message.chatId(), message.messageId(), text, buttons); }
-            catch (IOException e) {
+            try {
+                api.editMessage(message.chatId(), message.messageId(), text, buttons);
+            } catch (IOException e) {
                 log.warn("Не удалось отредактировать список в чате {}. Создаю новое сообщение.", message.chatId());
-                int newId = api.sendMessage(message.chatId(), text, buttons); store.saveListMessage(message.chatId(), kind, newId);
+                int newId = api.sendMessage(message.chatId(), text, buttons);
+                store.saveListMessage(message.chatId(), kind, newId);
             }
         }
     }
+
     private String render(Kind kind) {
         List<Entry> entries = store.open(kind);
         StringBuilder text = new StringBuilder(kind == Kind.BUY ? "🛒 Покупки" : "📋 Дела");
-        if (entries.isEmpty()) text.append("\n\nПока пусто.");
-        for (int i = 0; i < entries.size(); i++) { Entry entry = entries.get(i); text.append("\n").append(i + 1).append(". ").append(entry.priority().mark()).append(" ").append(entry.title()); }
+
+        if (entries.isEmpty()) {
+            text.append("\n\nПока пусто.");
+        }
+
+        for (int i = 0; i < entries.size(); i++) {
+            Entry entry = entries.get(i);
+            text.append("\n").append(i + 1).append(". ")
+                    .append(entry.priority().mark()).append(" ").append(entry.title());
+        }
         return text.toString();
     }
+
     private List<List<TelegramApi.Button>> keyboard(Kind kind) {
         List<List<TelegramApi.Button>> rows = new ArrayList<>();
+
         for (Entry entry : store.open(kind)) {
-            rows.add(List.of(new TelegramApi.Button("✓ Куплено/сделано", "x:" + entry.id()), new TelegramApi.Button("✏️", "e:" + entry.id()), new TelegramApi.Button("🗑", "d:" + entry.id())));
-            rows.add(List.of(new TelegramApi.Button("🔴", "p:" + entry.id() + ":1"), new TelegramApi.Button("🟡", "p:" + entry.id() + ":2"), new TelegramApi.Button("🟢", "p:" + entry.id() + ":3")));
+            rows.add(List.of(
+                    new TelegramApi.Button("✓ Куплено/сделано", "x:" + entry.id()),
+                    new TelegramApi.Button("✏️", "e:" + entry.id()),
+                    new TelegramApi.Button("🗑", "d:" + entry.id())));
+            rows.add(List.of(
+                    new TelegramApi.Button("🔴", "p:" + entry.id() + ":1"),
+                    new TelegramApi.Button("🟡", "p:" + entry.id() + ":2"),
+                    new TelegramApi.Button("🟢", "p:" + entry.id() + ":3")));
         }
-        rows.add(List.of(new TelegramApi.Button("➕ Добавить", "a:" + kind.db()), new TelegramApi.Button("↻ Обновить", "r:all")));
+
+        rows.add(List.of(
+                new TelegramApi.Button("➕ Добавить", "a:" + kind.db()),
+                new TelegramApi.Button("↻ Обновить", "r:all")));
         return rows;
     }
-    private record Pending(Kind kind, Long entryId) {}
+
+    private record Pending(Kind kind, Long entryId) {
+    }
 }
