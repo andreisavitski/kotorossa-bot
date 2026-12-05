@@ -92,7 +92,7 @@ public final class Handler {
 
         switch (pending.action()) {
             case ADD_TITLE -> handleNewTitle(chatId, userId, pending, text);
-            case ADD_PRIORITY -> api.sendMessage(chatId, "Выберите приоритет кнопкой выше.");
+            case ADD_PRIORITY -> api.sendMessage(chatId, "Выберите приоритет кнопкой выше.", priorityKeyboard("newp:"));
             case EDIT_TITLE -> handleEditedTitle(chatId, userId, pending, text);
         }
     }
