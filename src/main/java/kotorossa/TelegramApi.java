@@ -185,10 +185,6 @@ public final class TelegramApi {
         return root;
     }
 
-    private ObjectNode inlineMarkupEmpty() {
-        return json.createObjectNode().set("inline_keyboard", json.createArrayNode()).deepCopy();
-    }
-
     public record Button(String text, String callbackData) {
     }
 

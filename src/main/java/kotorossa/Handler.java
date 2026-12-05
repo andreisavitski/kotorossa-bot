@@ -56,13 +56,17 @@ public final class Handler {
             openList(chatId, userId, Kind.PLAN);
             return;
         }
+        if (text.equals(ADD_BUTTON)) {
+            startAdding(chatId, userId);
+            return;
+        }
         if (text.equals(BACK_BUTTON) || text.equals("/start") || text.equals("/help")) {
             showMainKeyboard(chatId, userId);
             return;
         }
         if (text.equals("/cancel")) {
             pendingActions.remove(userId);
-            api.sendMessageWithReplyKeyboard(chatId, "Текущее действие отменено.", listKeyboard());
+            api.sendMessageWithReplyKeyboard(chatId, "Текущее действие отменено.", keyboardFor(userId));
             return;
         }
 
@@ -88,6 +92,7 @@ public final class Handler {
 
         switch (pending.action()) {
             case ADD_TITLE -> handleNewTitle(chatId, userId, pending, text);
+            case ADD_PRIORITY -> api.sendMessage(chatId, "Выберите приоритет кнопкой выше.");
             case EDIT_TITLE -> handleEditedTitle(chatId, userId, pending, text);
         }
     }
