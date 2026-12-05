@@ -34,7 +34,16 @@ public final class Handler {
         if (update.callbackId() != null) {
             handleCallback(update);
         } else if (update.text() != null) {
-            handleText(update.chatId(), update.userId(), update.text());
+            try {
+                handleText(update.chatId(), update.userId(), update.text());
+            } finally {
+                // In private chats the bot can remove the user's just-processed input.
+                try {
+                    api.deleteMessage(update.chatId(), update.messageId());
+                } catch (IOException e) {
+                    log.debug("Не удалось удалить сообщение пользователя {}", update.messageId(), e);
+                }
+            }
         }
     }
 
@@ -282,7 +291,7 @@ public final class Handler {
                 text.append("\n").append(i + 1).append(". ")
                         .append(entry.priority().mark()).append(" ").append(entry.title());
                 keyboard.add(List.of(new TelegramApi.Button(
-                        entry.priority().mark() + " " + entry.title(),
+                        entry.priority().mark() + " " + shortTitle(entry.title()),
                         "entry:" + entry.id())));
             }
         }
@@ -346,6 +355,10 @@ public final class Handler {
 
     private List<List<TelegramApi.Button>> cancelKeyboard() {
         return List.of(List.of(new TelegramApi.Button("Отмена", "cancel")));
+    }
+
+    private String shortTitle(String title) {
+        return title.length() <= 48 ? title : title.substring(0, 45) + "...";
     }
 
     private String priorityName(Priority priority) {
