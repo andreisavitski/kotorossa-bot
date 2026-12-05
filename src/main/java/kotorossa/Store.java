@@ -193,6 +193,35 @@ public final class Store implements AutoCloseable {
         }
     }
 
+    public synchronized List<ListMessage> listMessagesForChat(long chatId) {
+        String sql = "SELECT chat_id, kind, message_id FROM list_messages WHERE chat_id = ?";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, chatId);
+            try (ResultSet result = statement.executeQuery()) {
+                List<ListMessage> messages = new ArrayList<>();
+                while (result.next()) {
+                    messages.add(new ListMessage(
+                            result.getLong("chat_id"),
+                            Kind.fromDb(result.getString("kind")),
+                            result.getInt("message_id")));
+                }
+                return messages;
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("Не удалось получить старые сообщения списка", e);
+        }
+    }
+
+    public synchronized void clearListMessages(long chatId) {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "DELETE FROM list_messages WHERE chat_id = ?")) {
+            statement.setLong(1, chatId);
+            statement.executeUpdate();
+        } catch (SQLException e) {
+            throw new IllegalStateException("Не удалось очистить старые сообщения списка", e);
+        }
+    }
+
     public synchronized List<ListMessage> listMessages(Kind kind) {
         String sql = "SELECT chat_id, kind, message_id FROM list_messages WHERE kind = ?";
 

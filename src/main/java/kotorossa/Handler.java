@@ -327,8 +327,20 @@ public final class Handler {
             }
         }
 
+        removePreviousListMessages(chatId);
         int newMessageId = api.sendMessage(chatId, text, keyboard);
         store.saveActiveMessageId(chatId, newMessageId);
+    }
+
+    private void removePreviousListMessages(long chatId) throws InterruptedException {
+        for (ListMessage oldMessage : store.listMessagesForChat(chatId)) {
+            try {
+                api.deleteMessage(chatId, oldMessage.messageId());
+            } catch (IOException e) {
+                log.debug("Не удалось удалить старое сообщение списка {}", oldMessage.messageId(), e);
+            }
+        }
+        store.clearListMessages(chatId);
     }
 
     private void refreshOtherChats(long currentChatId, Kind kind) throws IOException, InterruptedException {
