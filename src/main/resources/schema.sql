@@ -16,3 +16,11 @@ CREATE TABLE IF NOT EXISTS list_messages (
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (chat_id, kind)
 );
+
+
+-- One editable interface message per Telegram chat.
+CREATE TABLE IF NOT EXISTS active_messages (
+    chat_id INTEGER PRIMARY KEY,
+    message_id INTEGER NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
