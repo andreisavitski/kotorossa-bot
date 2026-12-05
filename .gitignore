@@ -1,9 +1,41 @@
+# Gradle / build
 .gradle/
 build/
+out/
+# IDE
+.idea/
+*.iml
+.vscode/
+# Environment files and secrets
 .env
 .env.*
 !.env.example
-.idea/
-*.iml
-out/
+*.env
+secrets/
+credentials/
+credentials.*
+*secret*
+*token*
+# Local databases and backups
+data/
+backups/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.bak
+*.backup
+# Logs and runtime files
 *.log
+logs/
+*.pid
+# Certificates and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+# OS files
+.DS_Store
+Thumbs.db
