@@ -68,8 +68,7 @@ public final class TelegramApi {
                             from.path("id").asLong(),
                             text,
                             null,
-                            null,
-                            message.path("message_id").asInt()));
+                            null));
                 }
                 continue;
             }
@@ -84,8 +83,7 @@ public final class TelegramApi {
                         from.path("id").asLong(),
                         null,
                         callback.path("id").asText(),
-                        callback.path("data").asText(),
-                        0));
+                        callback.path("data").asText()));
             }
         }
         return updates;
@@ -129,13 +127,6 @@ public final class TelegramApi {
                 throw e;
             }
         }
-    }
-
-    public void deleteMessage(long chatId, int messageId) throws IOException, InterruptedException {
-        ObjectNode body = json.createObjectNode();
-        body.put("chat_id", chatId);
-        body.put("message_id", messageId);
-        post("deleteMessage", body, Duration.ofSeconds(10));
     }
 
     public void answerCallback(String callbackId) throws IOException, InterruptedException {
@@ -203,7 +194,6 @@ public final class TelegramApi {
             long userId,
             String text,
             String callbackId,
-            String callbackData,
-            int messageId) {
+            String callbackData) {
     }
 }

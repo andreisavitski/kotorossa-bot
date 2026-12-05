@@ -34,14 +34,18 @@ public final class Handler {
         if (update.callbackId() != null) {
             handleCallback(update);
         } else if (update.text() != null) {
+            boolean shouldDeleteInput = pendingActions.containsKey(update.userId())
+                    || isKnownCommand(update.text().trim());
             try {
                 handleText(update.chatId(), update.userId(), update.text());
             } finally {
-                // In private chats the bot can remove the user's just-processed input.
-                try {
-                    api.deleteMessage(update.chatId(), update.messageId());
-                } catch (IOException e) {
-                    log.debug("Не удалось удалить сообщение пользователя {}", update.messageId(), e);
+                if (shouldDeleteInput) {
+                    // In private chats the bot can remove a command or text that was just processed.
+                    try {
+                        api.deleteMessage(update.chatId(), update.messageId());
+                    } catch (IOException e) {
+                        log.debug("Не удалось удалить обработанное сообщение {}", update.messageId(), e);
+                    }
                 }
             }
         }
@@ -78,6 +82,9 @@ public final class Handler {
         switch (pending.action()) {
             case ADD_TITLE -> handleNewTitle(chatId, userId, pending, text);
             case EDIT_TITLE -> handleEditedTitle(chatId, userId, pending, text);
+            case ADD_PRIORITY -> showScreen(chatId,
+                    "Выберите приоритет для записи:\\n\\n" + pending.title(),
+                    priorityKeyboard("newp:"));
         }
     }
 
@@ -380,6 +387,11 @@ public final class Handler {
 
     private boolean isValidTitle(String title) {
         return title != null && !title.isBlank() && title.length() <= MAX_TITLE;
+    }
+
+    private boolean isKnownCommand(String text) {
+        return text.equals("/start") || text.equals("/help") || text.equals("/cancel")
+                || isCommand(text, "/buy") || isCommand(text, "/plan");
     }
 
     private boolean isCommand(String text, String command) {
