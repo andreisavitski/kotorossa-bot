@@ -151,6 +151,48 @@ public final class Store implements AutoCloseable {
         }
     }
 
+    public synchronized Integer activeMessageId(long chatId) {
+        String sql = "SELECT message_id FROM active_messages WHERE chat_id = ?";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, chatId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getInt("message_id") : null;
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("Не удалось получить активное сообщение", e);
+        }
+    }
+
+    public synchronized void saveActiveMessageId(long chatId, int messageId) {
+        String sql = """
+                INSERT INTO active_messages (chat_id, message_id)
+                VALUES (?, ?)
+                ON CONFLICT (chat_id)
+                DO UPDATE SET message_id = excluded.message_id, updated_at = CURRENT_TIMESTAMP
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, chatId);
+            statement.setInt(2, messageId);
+            statement.executeUpdate();
+        } catch (SQLException e) {
+            throw new IllegalStateException("Не удалось сохранить активное сообщение", e);
+        }
+    }
+
+    public synchronized List<ActiveMessage> activeMessages() {
+        String sql = "SELECT chat_id, message_id FROM active_messages";
+        try (PreparedStatement statement = connection.prepareStatement(sql);
+             ResultSet result = statement.executeQuery()) {
+            List<ActiveMessage> messages = new ArrayList<>();
+            while (result.next()) {
+                messages.add(new ActiveMessage(result.getLong("chat_id"), result.getInt("message_id")));
+            }
+            return messages;
+        } catch (SQLException e) {
+            throw new IllegalStateException("Не удалось получить активные сообщения", e);
+        }
+    }
+
     public synchronized List<ListMessage> listMessages(Kind kind) {
         String sql = "SELECT chat_id, kind, message_id FROM list_messages WHERE kind = ?";
 

@@ -13,16 +13,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Handler {
     private static final int MAX_TITLE = 500;
 
-    private static final String BUY_BUTTON = "🛒 Покупки";
-    private static final String PLAN_BUTTON = "📋 Дела";
-    private static final String ADD_BUTTON = "➕ Добавить";
-    private static final String BACK_BUTTON = "⬅️ К спискам";
-
     private final Store store;
     private final TelegramApi api;
     private final Set<Long> allowedUserIds;
     private final Map<Long, Pending> pendingActions = new ConcurrentHashMap<>();
-    private final Map<Long, Long> pendingDeletions = new ConcurrentHashMap<>();
     private final Map<Long, Kind> selectedLists = new ConcurrentHashMap<>();
 
     public Handler(Store store, TelegramApi api, Set<Long> allowedUserIds) {
@@ -33,6 +27,7 @@ public final class Handler {
 
     public void handle(TelegramApi.Incoming update) throws IOException, InterruptedException {
         if (!allowedUserIds.contains(update.userId())) {
+            if (update.callbackId() != null) api.answerCallback(update.callbackId());
             return;
         }
 
@@ -47,289 +42,318 @@ public final class Handler {
             throws IOException, InterruptedException {
         String text = rawText.trim();
 
-        // Navigation and commands must be handled before pending text input.
-        if (text.equals(BUY_BUTTON)) {
-            openList(chatId, userId, Kind.BUY);
-            return;
-        }
-        if (text.equals(PLAN_BUTTON)) {
-            openList(chatId, userId, Kind.PLAN);
-            return;
-        }
-        if (text.equals(ADD_BUTTON)) {
-            startAdding(chatId, userId);
-            return;
-        }
-        if (text.equals(BACK_BUTTON) || text.equals("/start") || text.equals("/help")) {
-            showMainKeyboard(chatId, userId);
+        if (text.equals("/start") || text.equals("/help")) {
+            pendingActions.remove(userId);
+            showMain(chatId);
             return;
         }
         if (text.equals("/cancel")) {
             pendingActions.remove(userId);
-            api.sendMessageWithReplyKeyboard(chatId, "Текущее действие отменено.", keyboardFor(userId));
+            showCurrentListOrMain(chatId);
             return;
         }
-
-        String command = firstWord(text);
-        if (isCommand(command, "/buy")) {
-            openList(chatId, userId, Kind.BUY);
+        if (isCommand(text, "/buy")) {
+            pendingActions.remove(userId);
+            showList(chatId, Kind.BUY);
             return;
         }
-        if (isCommand(command, "/plan")) {
-            openList(chatId, userId, Kind.PLAN);
-            return;
-        }
-
-        if (text.startsWith("/")) {
-            api.sendMessageWithReplyKeyboard(chatId, "Неизвестная команда. Используйте /start.", mainKeyboard());
+        if (isCommand(text, "/plan")) {
+            pendingActions.remove(userId);
+            showList(chatId, Kind.PLAN);
             return;
         }
 
         Pending pending = pendingActions.get(userId);
-        if (pending == null) {
-            return;
-        }
+        if (pending == null) return;
 
         switch (pending.action()) {
             case ADD_TITLE -> handleNewTitle(chatId, userId, pending, text);
-            case ADD_PRIORITY -> api.sendMessage(chatId, "Выберите приоритет кнопкой выше.", priorityKeyboard("newp:"));
             case EDIT_TITLE -> handleEditedTitle(chatId, userId, pending, text);
         }
-    }
-
-    private void showMainKeyboard(long chatId, long userId) throws IOException, InterruptedException {
-        pendingActions.remove(userId);
-        selectedLists.remove(userId);
-        api.sendMessageWithReplyKeyboard(
-                chatId,
-                "Выберите список: покупки или дела.",
-                mainKeyboard());
-    }
-
-    private void openList(long chatId, long userId, Kind kind) throws IOException, InterruptedException {
-        pendingActions.remove(userId);
-        selectedLists.put(userId, kind);
-
-        String title = kind == Kind.BUY ? "🛒 Открыты покупки." : "📋 Открыты дела.";
-        api.sendMessageWithReplyKeyboard(chatId, title, listKeyboard());
-
-        ensureListMessage(chatId, kind);
-        refreshAll(kind);
-    }
-
-    private void startAdding(long chatId, long userId) throws IOException, InterruptedException {
-        Kind kind = selectedLists.get(userId);
-        if (kind == null) {
-            api.sendMessageWithReplyKeyboard(chatId, "Сначала выберите покупки или дела.", mainKeyboard());
-            return;
-        }
-
-        pendingActions.put(userId, new Pending(Action.ADD_TITLE, kind, null, null));
-        api.sendMessageWithReplyKeyboard(
-                chatId,
-                "Введите название новой записи (до " + MAX_TITLE + " символов). Для отмены нажмите «К спискам» или отправьте /cancel.",
-                listKeyboard());
     }
 
     private void handleNewTitle(long chatId, long userId, Pending pending, String title)
             throws IOException, InterruptedException {
         if (!isValidTitle(title)) {
-            api.sendMessageWithReplyKeyboard(
-                    chatId,
+            showScreen(chatId,
                     "Название должно содержать от 1 до " + MAX_TITLE + " символов. Попробуйте ещё раз.",
-                    listKeyboard());
+                    cancelKeyboard());
             return;
         }
 
         pendingActions.put(userId, new Pending(Action.ADD_PRIORITY, pending.kind(), null, title));
-        api.sendMessage(
-                chatId,
-                "Выберите приоритет для «" + title + "»:",
+        showScreen(chatId,
+                "Выберите приоритет для записи:\n\n" + title,
                 priorityKeyboard("newp:"));
     }
 
     private void handleEditedTitle(long chatId, long userId, Pending pending, String title)
             throws IOException, InterruptedException {
         if (!isValidTitle(title)) {
-            api.sendMessageWithReplyKeyboard(
-                    chatId,
+            showScreen(chatId,
                     "Название должно содержать от 1 до " + MAX_TITLE + " символов. Попробуйте ещё раз.",
-                    listKeyboard());
+                    cancelKeyboard());
             return;
         }
 
         Entry entry = store.find(pending.entryId());
         pendingActions.remove(userId);
         if (entry == null) {
-            api.sendMessageWithReplyKeyboard(chatId, "Эта запись уже недоступна.", listKeyboard());
+            showCurrentListOrMain(chatId);
             return;
         }
 
         store.update(entry.id(), title, entry.priority());
-        api.sendMessageWithReplyKeyboard(chatId, "Название изменено.", listKeyboard());
-        refreshAll(entry.kind());
+        showList(chatId, entry.kind());
+        refreshOtherChats(chatId, entry.kind());
     }
 
     private void handleCallback(TelegramApi.Incoming update) throws IOException, InterruptedException {
         api.answerCallback(update.callbackId());
+        String[] parts = update.callbackData() == null ? new String[0] : update.callbackData().split(":");
+        if (parts.length == 0) return;
 
-        String data = update.callbackData() == null ? "" : update.callbackData();
-        String[] parts = data.split(":");
-        if (parts.length == 0) {
+        try {
+            switch (parts[0]) {
+                case "menu" -> {
+                    pendingActions.remove(update.userId());
+                    showMain(update.chatId());
+                }
+                case "list" -> openListCallback(update, parts);
+                case "add" -> startAdding(update);
+                case "cancel" -> {
+                    pendingActions.remove(update.userId());
+                    showCurrentListOrMain(update.chatId());
+                }
+                case "newp" -> addWithPriority(update, parts);
+                case "entry" -> showEntry(update, parts);
+                case "edit" -> startEditing(update, parts);
+                case "priority" -> showPriorityChoices(update, parts);
+                case "setp" -> changePriority(update, parts);
+                case "delete" -> askDeleteConfirmation(update, parts);
+                case "confirm" -> confirmDelete(update, parts);
+                default -> log.debug("Неизвестное действие Telegram: {}", update.callbackData());
+            }
+        } catch (IllegalArgumentException e) {
+            log.warn("Некорректный callback Telegram: {}", update.callbackData());
+        }
+    }
+
+    private void openListCallback(TelegramApi.Incoming update, String[] parts)
+            throws IOException, InterruptedException {
+        if (parts.length != 2) return;
+        pendingActions.remove(update.userId());
+        showList(update.chatId(), Kind.fromDb(parts[1]));
+    }
+
+    private void startAdding(TelegramApi.Incoming update) throws IOException, InterruptedException {
+        Kind kind = selectedLists.get(update.chatId());
+        if (kind == null) {
+            showMain(update.chatId());
             return;
         }
 
-        switch (parts[0]) {
-            case "newp" -> addWithPriority(update, parts);
-            case "done" -> deleteEntry(update, parts[1]);
-            case "delete" -> askDeleteConfirmation(update, parts[1]);
-            case "confirm" -> confirmDelete(update, parts[1]);
-            case "canceldelete" -> pendingDeletions.remove(update.userId(), parseId(parts[1]));
-            case "edit" -> startEditing(update, parts[1]);
-            case "priority" -> changePriority(update, parts);
-            default -> log.debug("Неизвестное действие Telegram: {}", data);
-        }
+        pendingActions.put(update.userId(), new Pending(Action.ADD_TITLE, kind, null, null));
+        showScreen(update.chatId(),
+                "Введите название новой записи (до " + MAX_TITLE + " символов).",
+                cancelKeyboard());
     }
 
     private void addWithPriority(TelegramApi.Incoming update, String[] parts)
             throws IOException, InterruptedException {
+        if (parts.length != 2) return;
         Pending pending = pendingActions.get(update.userId());
-        if (pending == null || pending.action() != Action.ADD_PRIORITY || parts.length != 2) {
-            return;
-        }
+        if (pending == null || pending.action() != Action.ADD_PRIORITY) return;
 
         Priority priority = Priority.fromCode(Integer.parseInt(parts[1]));
         store.add(pending.kind(), pending.title(), priority, update.userId());
         pendingActions.remove(update.userId());
-        selectedLists.put(update.userId(), pending.kind());
-
-        api.sendMessageWithReplyKeyboard(
-                update.chatId(),
-                "Добавлено: " + priority.mark() + " " + pending.title(),
-                listKeyboard());
-        refreshAll(pending.kind());
+        showList(update.chatId(), pending.kind());
+        refreshOtherChats(update.chatId(), pending.kind());
     }
 
-    private void deleteEntry(TelegramApi.Incoming update, String rawId)
+    private void showEntry(TelegramApi.Incoming update, String[] parts)
             throws IOException, InterruptedException {
-        long id = parseId(rawId);
-        Entry entry = store.find(id);
+        if (parts.length != 2) return;
+        Entry entry = store.find(Long.parseLong(parts[1]));
         if (entry == null) {
+            showCurrentListOrMain(update.chatId());
             return;
         }
 
-        store.delete(id);
-        api.sendMessageWithReplyKeyboard(update.chatId(), "Запись удалена.", keyboardFor(update.userId()));
-        refreshAll(entry.kind());
+        selectedLists.put(update.chatId(), entry.kind());
+        showScreen(update.chatId(),
+                "📝 " + entry.title() + "\n\nПриоритет: " + entry.priority().mark() + " " + priorityName(entry.priority()),
+                entryKeyboard(entry));
     }
 
-    private void askDeleteConfirmation(TelegramApi.Incoming update, String rawId)
+    private void startEditing(TelegramApi.Incoming update, String[] parts)
             throws IOException, InterruptedException {
-        long id = parseId(rawId);
-        Entry entry = store.find(id);
+        if (parts.length != 2) return;
+        Entry entry = store.find(Long.parseLong(parts[1]));
         if (entry == null) {
+            showCurrentListOrMain(update.chatId());
             return;
         }
 
-        pendingDeletions.put(update.userId(), id);
-        api.sendMessage(
-                update.chatId(),
-                "Удалить «" + entry.title() + "»?",
-                List.of(List.of(
-                        new TelegramApi.Button("Да, удалить", "confirm:" + id),
-                        new TelegramApi.Button("Отмена", "canceldelete:" + id))));
+        pendingActions.put(update.userId(), new Pending(Action.EDIT_TITLE, entry.kind(), entry.id(), null));
+        selectedLists.put(update.chatId(), entry.kind());
+        showScreen(update.chatId(),
+                "Введите новое название для записи:\n\n" + entry.title(),
+                cancelKeyboard());
     }
 
-    private void confirmDelete(TelegramApi.Incoming update, String rawId)
+    private void showPriorityChoices(TelegramApi.Incoming update, String[] parts)
             throws IOException, InterruptedException {
-        long id = parseId(rawId);
-        if (!pendingDeletions.remove(update.userId(), id)) {
-            return;
-        }
-
-        Entry entry = store.find(id);
+        if (parts.length != 2) return;
+        Entry entry = store.find(Long.parseLong(parts[1]));
         if (entry == null) {
+            showCurrentListOrMain(update.chatId());
             return;
         }
 
-        store.delete(id);
-        api.sendMessageWithReplyKeyboard(update.chatId(), "Запись удалена.", keyboardFor(update.userId()));
-        refreshAll(entry.kind());
+        showScreen(update.chatId(),
+                "Выберите новый приоритет для записи:\n\n" + entry.title(),
+                priorityKeyboard("setp:" + entry.id() + ":"));
     }
 
-    private void startEditing(TelegramApi.Incoming update, String rawId)
+    private void changePriority(TelegramApi.Incoming update, String[] parts)
             throws IOException, InterruptedException {
-        long id = parseId(rawId);
+        if (parts.length != 3) return;
+        long id = Long.parseLong(parts[1]);
         Entry entry = store.find(id);
         if (entry == null) {
-            return;
-        }
-
-        pendingActions.put(update.userId(), new Pending(Action.EDIT_TITLE, entry.kind(), id, null));
-        selectedLists.put(update.userId(), entry.kind());
-        api.sendMessageWithReplyKeyboard(
-                update.chatId(),
-                "Введите новое название для «" + entry.title() + "». Для отмены нажмите «К спискам» или отправьте /cancel.",
-                listKeyboard());
-    }
-
-    private void changePriority(TelegramApi.Incoming update, String[] parts) throws IOException, InterruptedException {
-        if (parts.length != 3) {
-            return;
-        }
-
-        long id = parseId(parts[1]);
-        Entry entry = store.find(id);
-        if (entry == null) {
+            showCurrentListOrMain(update.chatId());
             return;
         }
 
         store.updatePriority(id, Priority.fromCode(Integer.parseInt(parts[2])));
-        refreshAll(entry.kind());
+        showList(update.chatId(), entry.kind());
+        refreshOtherChats(update.chatId(), entry.kind());
     }
 
-    private void ensureListMessage(long chatId, Kind kind) throws IOException, InterruptedException {
-        ListMessage existing = store.listMessages(kind).stream()
-                .filter(message -> message.chatId() == chatId)
-                .findFirst()
-                .orElse(null);
-
-        if (existing == null) {
-            int messageId = api.sendMessage(chatId, render(kind), inlineKeyboard(kind));
-            store.saveListMessage(chatId, kind, messageId);
+    private void askDeleteConfirmation(TelegramApi.Incoming update, String[] parts)
+            throws IOException, InterruptedException {
+        if (parts.length != 2) return;
+        Entry entry = store.find(Long.parseLong(parts[1]));
+        if (entry == null) {
+            showCurrentListOrMain(update.chatId());
             return;
         }
 
-        try {
-            api.editMessage(chatId, existing.messageId(), render(kind), inlineKeyboard(kind));
-        } catch (IOException e) {
-            if (!isUnavailableMessageError(e)) {
-                throw e;
-            }
+        showScreen(update.chatId(),
+                "Удалить запись без возможности восстановления?\n\n" + entry.title(),
+                List.of(List.of(
+                        new TelegramApi.Button("🗑 Да, удалить", "confirm:" + entry.id()),
+                        new TelegramApi.Button("Отмена", "entry:" + entry.id()))));
+    }
 
-            log.info("Сообщение списка {} в чате {} недоступно. Создаю новое.", kind, chatId);
-            int messageId = api.sendMessage(chatId, render(kind), inlineKeyboard(kind));
-            store.saveListMessage(chatId, kind, messageId);
+    private void confirmDelete(TelegramApi.Incoming update, String[] parts)
+            throws IOException, InterruptedException {
+        if (parts.length != 2) return;
+        long id = Long.parseLong(parts[1]);
+        Entry entry = store.find(id);
+        if (entry == null) {
+            showCurrentListOrMain(update.chatId());
+            return;
+        }
+
+        store.delete(id);
+        showList(update.chatId(), entry.kind());
+        refreshOtherChats(update.chatId(), entry.kind());
+    }
+
+    private void showMain(long chatId) throws IOException, InterruptedException {
+        selectedLists.remove(chatId);
+        showScreen(chatId, "🏠 Главное меню\n\nВыберите список:", mainKeyboard());
+    }
+
+    private void showList(long chatId, Kind kind) throws IOException, InterruptedException {
+        selectedLists.put(chatId, kind);
+        List<Entry> entries = store.open(kind);
+        StringBuilder text = new StringBuilder(kind == Kind.BUY ? "🛒 Покупки" : "📋 Дела");
+        List<List<TelegramApi.Button>> keyboard = new ArrayList<>();
+
+        if (entries.isEmpty()) {
+            text.append("\n\nПока пусто.");
+        } else {
+            for (int i = 0; i < entries.size(); i++) {
+                Entry entry = entries.get(i);
+                text.append("\n").append(i + 1).append(". ")
+                        .append(entry.priority().mark()).append(" ").append(entry.title());
+                keyboard.add(List.of(new TelegramApi.Button(
+                        entry.priority().mark() + " " + entry.title(),
+                        "entry:" + entry.id())));
+            }
+        }
+
+        keyboard.add(List.of(new TelegramApi.Button("➕ Добавить", "add")));
+        keyboard.add(List.of(new TelegramApi.Button("⬅️ К спискам", "menu")));
+        showScreen(chatId, text.toString(), keyboard);
+    }
+
+    private void showCurrentListOrMain(long chatId) throws IOException, InterruptedException {
+        Kind kind = selectedLists.get(chatId);
+        if (kind == null) showMain(chatId);
+        else showList(chatId, kind);
+    }
+
+    private void showScreen(long chatId, String text, List<List<TelegramApi.Button>> keyboard)
+            throws IOException, InterruptedException {
+        Integer messageId = store.activeMessageId(chatId);
+        if (messageId != null) {
+            try {
+                api.editMessage(chatId, messageId, text, keyboard);
+                return;
+            } catch (IOException e) {
+                if (!isUnavailableMessageError(e)) throw e;
+                log.info("Активное сообщение в чате {} недоступно. Создаю новое.", chatId);
+            }
+        }
+
+        int newMessageId = api.sendMessage(chatId, text, keyboard);
+        store.saveActiveMessageId(chatId, newMessageId);
+    }
+
+    private void refreshOtherChats(long currentChatId, Kind kind) throws IOException, InterruptedException {
+        for (ActiveMessage active : store.activeMessages()) {
+            if (active.chatId() == currentChatId || selectedLists.get(active.chatId()) != kind) continue;
+            showList(active.chatId(), kind);
         }
     }
 
-    private void refreshAll(Kind kind) throws IOException, InterruptedException {
-        String text = render(kind);
-        List<List<TelegramApi.Button>> keyboard = inlineKeyboard(kind);
+    private List<List<TelegramApi.Button>> mainKeyboard() {
+        return List.of(
+                List.of(new TelegramApi.Button("🛒 Покупки", "list:buy")),
+                List.of(new TelegramApi.Button("📋 Дела", "list:plan")));
+    }
 
-        for (ListMessage message : store.listMessages(kind)) {
-            try {
-                api.editMessage(message.chatId(), message.messageId(), text, keyboard);
-            } catch (IOException e) {
-                if (!isUnavailableMessageError(e)) {
-                    throw e;
-                }
+    private List<List<TelegramApi.Button>> entryKeyboard(Entry entry) {
+        return List.of(
+                List.of(new TelegramApi.Button("✏️ Изменить название", "edit:" + entry.id())),
+                List.of(new TelegramApi.Button("🎯 Изменить приоритет", "priority:" + entry.id())),
+                List.of(new TelegramApi.Button("🗑 Удалить", "delete:" + entry.id())),
+                List.of(new TelegramApi.Button("⬅️ Назад к списку", "list:" + entry.kind().db())));
+    }
 
-                log.info("Сообщение списка {} в чате {} недоступно. Создаю новое.", kind, message.chatId());
-                int newMessageId = api.sendMessage(message.chatId(), text, keyboard);
-                store.saveListMessage(message.chatId(), kind, newMessageId);
-            }
-        }
+    private List<List<TelegramApi.Button>> priorityKeyboard(String prefix) {
+        return List.of(
+                List.of(new TelegramApi.Button("🔴 Высокий", prefix + "1")),
+                List.of(new TelegramApi.Button("🟡 Обычный", prefix + "2")),
+                List.of(new TelegramApi.Button("🟢 Низкий", prefix + "3")),
+                List.of(new TelegramApi.Button("Отмена", "cancel")));
+    }
+
+    private List<List<TelegramApi.Button>> cancelKeyboard() {
+        return List.of(List.of(new TelegramApi.Button("Отмена", "cancel")));
+    }
+
+    private String priorityName(Priority priority) {
+        return switch (priority) {
+            case HIGH -> "Высокий";
+            case NORMAL -> "Обычный";
+            case LOW -> "Низкий";
+        };
     }
 
     private boolean isUnavailableMessageError(IOException exception) {
@@ -337,77 +361,16 @@ public final class Handler {
         return message != null && (
                 message.contains("message to edit not found")
                         || message.contains("message can't be edited")
-                        || message.contains("message identifier is not specified"));
-    }
-
-    private String render(Kind kind) {
-        List<Entry> entries = store.open(kind);
-        StringBuilder text = new StringBuilder(kind == Kind.BUY ? "🛒 Покупки" : "📋 Дела");
-
-        if (entries.isEmpty()) {
-            text.append("\n\nПока пусто. Нажмите «➕ Добавить» в клавиатуре.");
-            return text.toString();
-        }
-
-        for (int i = 0; i < entries.size(); i++) {
-            Entry entry = entries.get(i);
-            text.append("\n").append(i + 1)
-                    .append(". ").append(entry.priority().mark())
-                    .append(" ").append(entry.title());
-        }
-        return text.toString();
-    }
-
-    private List<List<TelegramApi.Button>> inlineKeyboard(Kind kind) {
-        List<List<TelegramApi.Button>> rows = new ArrayList<>();
-
-        for (Entry entry : store.open(kind)) {
-            rows.add(List.of(
-                    new TelegramApi.Button("✓", "done:" + entry.id()),
-                    new TelegramApi.Button("✏️", "edit:" + entry.id()),
-                    new TelegramApi.Button("🗑", "delete:" + entry.id())));
-            rows.add(List.of(
-                    new TelegramApi.Button("🔴", "priority:" + entry.id() + ":1"),
-                    new TelegramApi.Button("🟡", "priority:" + entry.id() + ":2"),
-                    new TelegramApi.Button("🟢", "priority:" + entry.id() + ":3")));
-        }
-        return rows;
-    }
-
-    private List<List<TelegramApi.Button>> priorityKeyboard(String prefix) {
-        return List.of(List.of(
-                new TelegramApi.Button("🔴 Высокий", prefix + "1"),
-                new TelegramApi.Button("🟡 Обычный", prefix + "2"),
-                new TelegramApi.Button("🟢 Низкий", prefix + "3")));
-    }
-
-    private List<List<String>> keyboardFor(long userId) {
-        return selectedLists.containsKey(userId) ? listKeyboard() : mainKeyboard();
-    }
-
-    private List<List<String>> mainKeyboard() {
-        return List.of(List.of(BUY_BUTTON), List.of(PLAN_BUTTON));
-    }
-
-    private List<List<String>> listKeyboard() {
-        return List.of(List.of(ADD_BUTTON), List.of(BACK_BUTTON));
-    }
-
-    private String firstWord(String text) {
-        int separator = text.indexOf(' ');
-        return separator < 0 ? text : text.substring(0, separator);
-    }
-
-    private boolean isCommand(String value, String command) {
-        return value.equals(command) || value.startsWith(command + "@");
+                        || message.contains("message identifier is not specified")
+                        || message.contains("message to edit not found"));
     }
 
     private boolean isValidTitle(String title) {
         return title != null && !title.isBlank() && title.length() <= MAX_TITLE;
     }
 
-    private long parseId(String value) {
-        return Long.parseLong(value);
+    private boolean isCommand(String text, String command) {
+        return text.equals(command) || text.startsWith(command + "@") || text.startsWith(command + " ");
     }
 
     private enum Action {
